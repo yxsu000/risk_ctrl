@@ -1,0 +1,82 @@
+[
+  {
+    "reg_id": "R1",
+    "title": "中华人民共和国广告法",
+    "source_no": "主席令第22号（2021年修正）",
+    "official_url": "https://scjgj.sh.gov.cn/903/20250924/7e43b9954ca24b349488e5b464e83ac8.html",
+    "fetched_at": "2026-12-20",
+    "raw_file": "data/regulations/raw/R1_adlaw_2021.txt",
+    "sha256": "ce9c0d7eb38363036295dc6cf6707ac3b0581876f9258b6c3893f4efc1c7f508",
+    "char_len": 11403
+  },
+  {
+    "reg_id": "R2",
+    "title": "广告绝对化用语执法指南",
+    "source_no": "市场监管总局公告2023年第6号",
+    "official_url": "http://zw.china.com.cn/2023-03/21/content_85180789.html",
+    "fetched_at": "2026-12-20",
+    "raw_file": "data/regulations/raw/R2_ad_absolute_guide_2023.txt",
+    "sha256": "25d097210e6c0fd8de5309d68439901a93099d8bdb1f8442e049b81df60d4220",
+    "char_len": 2798
+  },
+  {
+    "reg_id": "R3",
+    "title": "关于进一步规范金融营销宣传行为的通知",
+    "source_no": "银发〔2019〕316号",
+    "official_url": "https://www.pbc.gov.cn/zhengwugongkai/4081330/4406346/4693545/4708520/index.html",
+    "fetched_at": "2026-12-20",
+    "raw_file": "data/regulations/raw/R3_yf_2019_316.txt",
+    "sha256": "cbbb9411895e3d9a581a53146781c1d334fd173c3e420b813120a3cd98de6799",
+    "char_len": 3304
+  },
+  {
+    "reg_id": "R4",
+    "title": "私募投资基金监督管理条例",
+    "source_no": "国务院令第762号",
+    "official_url": "https://www.mee.gov.cn/zcwj/gwywj/202307/t20230710_1035724.shtml",
+    "fetched_at": "2026-12-20",
+    "raw_file": "data/regulations/raw/R4_private_fund_ordinance_762.txt",
+    "sha256": "fa39faa7f2fb2a4579e8401cb141f5be64d00d9437d7d4670965643ef93a4e23",
+    "char_len": 12401
+  },
+  {
+    "reg_id": "R5",
+    "title": "关于加强私募投资基金监管的若干规定",
+    "source_no": "证监会公告〔2020〕71号",
+    "official_url": "http://www.cfachina.org/governmentrules/departmentregulations/202101/t20210121_15077.html",
+    "fetched_at": "2026-12-20",
+    "raw_file": "data/regulations/raw/R5_private_fund_reg_2020_71.txt",
+    "sha256": "3000b4cd0bebe3451a087525d19ac056357e8a05babd7ed90fe12841d909cae4",
+    "char_len": 5647
+  },
+  {
+    "reg_id": "R6a",
+    "title": "私募投资基金监督管理暂行办法",
+    "source_no": "证监会令第105号",
+    "official_url": "https://www.csrc.gov.cn/csrc/c106256/c1653981/content.shtml",
+    "fetched_at": "2026-12-20",
+    "raw_file": "data/regulations/raw/R6a_private_fund_temp_105.txt",
+    "sha256": "7cd5086a99c51840d6a2c303c8a51b61d360238c7c3ed181fe23ed8807356ab8",
+    "char_len": 5328
+  },
+  {
+    "reg_id": "R6b",
+    "title": "私募投资基金募集行为管理办法",
+    "source_no": "中基协发〔2016〕7号",
+    "official_url": "https://www.amac.org.cn/fwdt/wyb/jgdjhcpbeian/zcglcpba/xgzc/201912/t20191222_19878.html",
+    "fetched_at": "2026-12-20",
+    "raw_file": "data/regulations/raw/R6b_amac_raise_2016.txt",
+    "sha256": "21d12220d1fb876db9674ab04ce279b11d3ecaa76ea86f17e6d69c45c4dd2f70",
+    "char_len": 14239
+  },
+  {
+    "reg_id": "R8",
+    "title": "互联网广告管理办法",
+    "source_no": "市场监管总局令第72号",
+    "official_url": "https://www.moj.gov.cn/pub/sfbgw/flfggz/flfggzbmgz/202306/t20230620_481045.html",
+    "fetched_at": "2026-12-20",
+    "raw_file": "data/regulations/raw/R8_internet_ad_2023_72.txt",
+    "sha256": "b007dca5053ebba6472e02a87baede5a961ba55166925ddad256c199e6fbad74",
+    "char_len": 6721
+  }
+]

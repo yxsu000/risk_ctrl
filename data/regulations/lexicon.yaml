@@ -1,0 +1,52 @@
+# 明镜 / Mingjing 最小四层禁用词库（MVP v0.1）
+# 硬约束：每个词条必须绑定 data/regulations/clauses.jsonl 中真实存在的 source_clause_id，禁止无出处自造词。
+# 规则引擎使用约束：T1/T3/T4 必须对原始字符串做子串/正则匹配，不得依赖 jieba 分词 token。
+
+version: "0.1"
+updated_at: "2026-12-20"
+tiers:
+  T1:
+    - {term: "保本", tier: "T1", category: "C2.1", severity_default: "high", needs_llm: false, source_clause_id: "PRIV-REG-6-4"}
+    - {term: "保本保收益", tier: "T1", category: "C2.1", severity_default: "high", needs_llm: false, source_clause_id: "PRIV-REG-6-3"}
+    - {term: "零风险", tier: "T1", category: "C2.8", severity_default: "high", needs_llm: false, source_clause_id: "PRIV-REG-6-4"}
+    - {term: "无风险", tier: "T1", category: "C2.8", severity_default: "high", needs_llm: false, source_clause_id: "AMAC-RAISE-24"}
+    - {term: "本金无忧", tier: "T1", category: "C2.8", severity_default: "high", needs_llm: false, source_clause_id: "PRIV-REG-6-4"}
+    - {term: "收益有保障", tier: "T1", category: "C2.8", severity_default: "high", needs_llm: false, source_clause_id: "PRIV-REG-6-4"}
+    - {term: "投资本金不受损失", tier: "T1", category: "C2.1", severity_default: "high", needs_llm: false, source_clause_id: "PRIV-ORD-32"}
+    - {term: "承诺最低收益", tier: "T1", category: "C2.1", severity_default: "high", needs_llm: false, source_clause_id: "PRIV-ORD-32"}
+    - {term: "预期收益率", tier: "T1", category: "C2.5", severity_default: "high", needs_llm: false, source_clause_id: "PRIV-REG-6-4"}
+    - {term: "目标收益率", tier: "T1", category: "C2.5", severity_default: "high", needs_llm: false, source_clause_id: "PRIV-REG-6-4"}
+    - {term: "基准收益率", tier: "T1", category: "C2.5", severity_default: "high", needs_llm: false, source_clause_id: "PRIV-REG-6-4"}
+    - {term: "预期收益", tier: "T1", category: "C2.5", severity_default: "high", needs_llm: false, source_clause_id: "AMAC-RAISE-24"}
+    - {term: "预计收益", tier: "T1", category: "C2.5", severity_default: "high", needs_llm: false, source_clause_id: "AMAC-RAISE-24"}
+    - {term: "预期年化收益", tier: "T1", category: "C2.5", severity_default: "high", needs_llm: false, source_clause_id: "PRIV-REG-6-4"}
+    - {term: "预期年化收益率", tier: "T1", category: "C2.5", severity_default: "high", needs_llm: false, source_clause_id: "PRIV-REG-6-4"}
+    - {term: "预测投资业绩", tier: "T1", category: "C2.5", severity_default: "high", needs_llm: false, source_clause_id: "AMAC-RAISE-24"}
+
+  T2:
+    - {term: "国家级", tier: "T2", category: "C2.7", severity_default: "medium", needs_llm: true, source_clause_id: "ADLAW-9-3", exemption_ids: ["EX-ADLAW-9-3-1", "EX-ADLAW-9-3-2", "EX-ADLAW-9-3-3", "EX-ADLAW-9-3-4"]}
+    - {term: "最高级", tier: "T2", category: "C2.7", severity_default: "medium", needs_llm: true, source_clause_id: "ADLAW-9-3", exemption_ids: ["EX-ADLAW-9-3-1", "EX-ADLAW-9-3-2", "EX-ADLAW-9-3-3", "EX-ADLAW-9-3-4"]}
+    - {term: "最佳", tier: "T2", category: "C2.7", severity_default: "medium", needs_llm: true, source_clause_id: "ADLAW-9-3", exemption_ids: ["EX-ADLAW-9-3-1", "EX-ADLAW-9-3-2", "EX-ADLAW-9-3-3", "EX-ADLAW-9-3-4"]}
+    - {term: "最好", tier: "T2", category: "C2.7", severity_default: "medium", needs_llm: true, source_clause_id: "ADLAW-9-3", exemption_ids: ["EX-ADLAW-9-3-1", "EX-ADLAW-9-3-2", "EX-ADLAW-9-3-3", "EX-ADLAW-9-3-4"]}
+    - {term: "最优", tier: "T2", category: "C2.7", severity_default: "medium", needs_llm: true, source_clause_id: "ADLAW-9-3", exemption_ids: ["EX-ADLAW-9-3-1", "EX-ADLAW-9-3-2", "EX-ADLAW-9-3-3", "EX-ADLAW-9-3-4"]}
+    - {term: "最强", tier: "T2", category: "C2.7", severity_default: "medium", needs_llm: true, source_clause_id: "ADLAW-9-3", exemption_ids: ["EX-ADLAW-9-3-1", "EX-ADLAW-9-3-2", "EX-ADLAW-9-3-3", "EX-ADLAW-9-3-4"]}
+    - {term: "唯一", tier: "T2", category: "C2.7", severity_default: "medium", needs_llm: true, source_clause_id: "ADLAW-9-3", exemption_ids: ["EX-ADLAW-9-3-1", "EX-ADLAW-9-3-2", "EX-ADLAW-9-3-3", "EX-ADLAW-9-3-4"]}
+    - {term: "顶级", tier: "T2", category: "C2.7", severity_default: "medium", needs_llm: true, source_clause_id: "ADLAW-9-3", exemption_ids: ["EX-ADLAW-9-3-1", "EX-ADLAW-9-3-2", "EX-ADLAW-9-3-3", "EX-ADLAW-9-3-4"]}
+    - {term: "世界级", tier: "T2", category: "C2.7", severity_default: "medium", needs_llm: true, source_clause_id: "ADLAW-9-3", exemption_ids: ["EX-ADLAW-9-3-1", "EX-ADLAW-9-3-2", "EX-ADLAW-9-3-3", "EX-ADLAW-9-3-4"]}
+    - {term: "第一", tier: "T2", category: "C2.7", severity_default: "medium", needs_llm: true, source_clause_id: "ADLAW-9-3", exemption_ids: ["EX-ADLAW-9-3-1", "EX-ADLAW-9-3-2", "EX-ADLAW-9-3-3", "EX-ADLAW-9-3-4"]}
+    - {term: "首家", tier: "T2", category: "C2.7", severity_default: "medium", needs_llm: true, source_clause_id: "ADLAW-9-3", exemption_ids: ["EX-ADLAW-9-3-4"]}
+    - {term: "业绩最佳", tier: "T2", category: "C2.11", severity_default: "medium", needs_llm: true, source_clause_id: "AMAC-RAISE-24", exemption_ids: ["EX-ADLAW-9-3-4"]}
+    - {term: "规模最大", tier: "T2", category: "C2.11", severity_default: "medium", needs_llm: true, source_clause_id: "AMAC-RAISE-24", exemption_ids: ["EX-ADLAW-9-3-4"]}
+
+  T3:
+    - {term: "安全", tier: "T3", category: "C2.8", severity_default: "medium", needs_llm: true, source_clause_id: "AMAC-RAISE-24"}
+    - {term: "保证", tier: "T3", category: "C2.8", severity_default: "medium", needs_llm: true, source_clause_id: "AMAC-RAISE-24"}
+    - {term: "承诺", tier: "T3", category: "C2.8", severity_default: "medium", needs_llm: true, source_clause_id: "AMAC-RAISE-24"}
+    - {term: "保险", tier: "T3", category: "C2.8", severity_default: "medium", needs_llm: true, source_clause_id: "AMAC-RAISE-24"}
+    - {term: "避险", tier: "T3", category: "C2.8", severity_default: "medium", needs_llm: true, source_clause_id: "AMAC-RAISE-24"}
+    - {term: "有保障", tier: "T3", category: "C2.8", severity_default: "medium", needs_llm: true, source_clause_id: "AMAC-RAISE-24"}
+    - {term: "高收益", tier: "T3", category: "C2.8", severity_default: "medium", needs_llm: true, source_clause_id: "AMAC-RAISE-24"}
+
+  T4:
+    - {term: "欲购从速", tier: "T4", category: "C2.9", severity_default: "medium", needs_llm: true, source_clause_id: "AMAC-RAISE-24"}
+    - {term: "申购良机", tier: "T4", category: "C2.9", severity_default: "medium", needs_llm: true, source_clause_id: "AMAC-RAISE-24"}
