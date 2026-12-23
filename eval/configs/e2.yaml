@@ -1,0 +1,17 @@
+# E2: 纯大模型零样本基线（无规则线索、无条款检索、无豁免库，关闭白名单以如实统计条款幻觉）
+exp_name: "E2"
+enable_rules: false
+enable_bm25: false
+enable_llm: true
+enable_exemptions: false
+enable_rewrite: false
+short_text_limit: 0
+top_k_clauses: 8
+negation_window_chars: 16
+llm_confidence_threshold: 0.60
+enforce_clause_whitelist: false
+temperature: 0.0
+max_tokens: 1536
+use_cache: true
+cache_dir: "eval/cache"
+data_dir: "data/regulations"

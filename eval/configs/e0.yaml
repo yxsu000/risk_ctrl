@@ -1,0 +1,14 @@
+# E0: 纯规则基线（四层词库原始子串匹配，无 LLM、无豁免复核）
+exp_name: "E0"
+enable_rules: true
+enable_bm25: false
+enable_llm: false
+enable_exemptions: false
+enable_rewrite: false
+short_text_limit: 0
+top_k_clauses: 8
+negation_window_chars: 16
+enforce_clause_whitelist: true
+use_cache: true
+cache_dir: "eval/cache"
+data_dir: "data/regulations"

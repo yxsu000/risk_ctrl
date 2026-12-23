@@ -1,0 +1,17 @@
+# E4: 混合无豁免层（规则初筛 + BM25 条款检索 + LLM 复核，关闭 exemptions.jsonl 豁免放行）
+exp_name: "E4"
+enable_rules: true
+enable_bm25: true
+enable_llm: true
+enable_exemptions: false
+enable_rewrite: false
+short_text_limit: 0
+top_k_clauses: 8
+negation_window_chars: 16
+llm_confidence_threshold: 0.60
+enforce_clause_whitelist: true
+temperature: 0.0
+max_tokens: 1536
+use_cache: true
+cache_dir: "eval/cache"
+data_dir: "data/regulations"
