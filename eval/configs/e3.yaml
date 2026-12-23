@@ -1,0 +1,18 @@
+# E3: LLM + BM25 条款检索 + 白名单校验 + 豁免规则（关闭规则轨，隔离双轨净增益）
+exp_name: "E3"
+enable_rules: false
+enable_bm25: true
+enable_llm: true
+enable_exemptions: true
+enable_rewrite: false
+short_text_limit: 0
+top_k_clauses: 8
+negation_window_chars: 16
+exemption_confidence_threshold: 0.75
+llm_confidence_threshold: 0.60
+enforce_clause_whitelist: true
+temperature: 0.0
+max_tokens: 1536
+use_cache: true
+cache_dir: "eval/cache"
+data_dir: "data/regulations"

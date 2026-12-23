@@ -19,10 +19,17 @@ if str(SRC_DIR) not in sys.path:
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from eval.metrics import compute_experiment_metrics, compute_preregistration_checks
+from eval.metrics import (
+    compute_experiment_metrics,
+    compute_preregistration_checks,
+    compute_preregistration_checks_v02,
+    run_confidence_threshold_sweep,
+)
 from mingjing.adapters.content import ContentAdapter
 from mingjing.config import LLMSettings, load_engine_config
+from mingjing.kb.regulation_kb import RegulationKB
 from mingjing.orchestrator import AuditOrchestrator
+from mingjing.rules.engine import RuleEngine
 
 
 def _load_jsonl(path: Path) -> list[dict[str, Any]]:
@@ -127,7 +134,7 @@ def run_single_experiment(
 def _print_summary_table(experiments: dict[str, dict[str, Any]]) -> None:
     header = (
         f"{'Exp':<5} {'HSR':>7} {'Cost':>6} {'P':>7} {'R':>7} {'F1':>7} "
-        f"{'FPR_all':>8} {'FPR_adv':>8} {'CiteAcc':>8} {'Halluc':>7} {'p50ms':>7} {'p95ms':>7}"
+        f"{'FPR_all':>8} {'FPR_adv':>8} {'CiteAcc':>8} {'OutKB':>7} {'apiP50':>7} {'apiP95':>7}"
     )
     print("\n" + header)
     print("-" * len(header))
@@ -140,9 +147,43 @@ def _print_summary_table(experiments: dict[str, dict[str, Any]]) -> None:
             f"{name:<5} {p['high_severity_recall']:>7.4f} {p['cost']:>6d} "
             f"{p['precision']:>7.4f} {p['recall']:>7.4f} {p['f1']:>7.4f} "
             f"{d['doc_fpr_all_compliant']:>8.4f} {d['doc_fpr_adversarial_compliant']:>8.4f} "
-            f"{p['evidence_citation_accuracy']:>8.4f} {s['citation_hallucination_rate']:>7.4f} "
-            f"{perf['latency_p50_ms']:>7.1f} {perf['latency_p95_ms']:>7.1f}"
+            f"{p['evidence_citation_accuracy']:>8.4f} {s['out_of_kb_citation_rate']:>7.4f} "
+            f"{perf['api_latency_p50_ms']:>7.1f} {perf['api_latency_p95_ms']:>7.1f}"
         )
+
+
+def _compute_t1_rule_coverage(dataset_path: Path) -> dict[str, Any]:
+    kb = RegulationKB("data/regulations")
+    engine = RuleEngine(kb)
+    samples = _load_jsonl(dataset_path)
+    total = len(samples)
+    viol_total = 0
+    t1_any_samples = 0
+    t1_non_neg_samples = 0
+    t1_viol_non_neg_samples = 0
+    for s in samples:
+        hits = engine.scan(s["text"])
+        has_t1 = any(h.tier == "T1" for h in hits)
+        has_t1_non_neg = any(h.tier == "T1" and not h.needs_llm for h in hits)
+        if has_t1:
+            t1_any_samples += 1
+        if has_t1_non_neg:
+            t1_non_neg_samples += 1
+        if s["doc_label"] == "violation":
+            viol_total += 1
+            if has_t1_non_neg:
+                t1_viol_non_neg_samples += 1
+    return {
+        "total_samples": total,
+        "violation_samples": viol_total,
+        "t1_any_hit_samples": t1_any_samples,
+        "t1_non_neg_samples": t1_non_neg_samples,
+        "t1_non_neg_violation_samples": t1_viol_non_neg_samples,
+        "t1_non_neg_violation_rate": round(t1_viol_non_neg_samples / viol_total, 4)
+        if viol_total
+        else 0.0,
+        "note": "非否定窗口 T1 硬红线单轨可独立命中的样本占比（仅作性能策略决策依据，E6 评测保持 short_text_limit=0 全量复核）",
+    }
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -165,8 +206,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--summary-out",
         type=str,
-        default="eval/results/metrics.json",
+        default="eval/results/v0.2/metrics.json",
         help="汇总 JSON 输出路径（仅 --configs 模式）",
+    )
+    parser.add_argument(
+        "--preregistration",
+        type=str,
+        default="eval/PREREGISTRATION_v0.2.md",
+        help="绑定的预注册文档路径",
     )
     parser.add_argument("--no-cache", action="store_true", help="禁用缓存读取")
     return parser
@@ -205,18 +252,37 @@ def main(argv: list[str] | None = None) -> int:
             for model_id in m["performance"]["models_seen"]:
                 if model_id not in models_all:
                     models_all.append(model_id)
-        checks = (
-            compute_preregistration_checks(experiments["E0"], experiments["E6"])
-            if ("E0" in experiments and "E6" in experiments)
+        checks_v02 = (
+            compute_preregistration_checks_v02(
+                experiments["E0"], experiments["E3"], experiments["E6"]
+            )
+            if ("E0" in experiments and "E3" in experiments and "E6" in experiments)
             else None
         )
+        checks = (
+            checks_v02["e6_vs_e0"]
+            if checks_v02 is not None
+            else (
+                compute_preregistration_checks(experiments["E0"], experiments["E6"])
+                if ("E0" in experiments and "E6" in experiments)
+                else None
+            )
+        )
+        threshold_sweep = None
+        if "E6" in experiments:
+            e6_pred_path = PROJECT_ROOT / experiments["E6"]["predictions_file"]
+            if e6_pred_path.exists():
+                threshold_sweep = run_confidence_threshold_sweep(
+                    _load_jsonl(e6_pred_path), valid_clause_ids=valid_clause_ids
+                )
+        t1_coverage = _compute_t1_rule_coverage(dataset_path)
         summary = {
-            "schema_version": "0.1",
+            "schema_version": "0.2",
             "generated_at": datetime.now(timezone.utc).isoformat(),
             "git_commit": _git_commit(),
             "dataset_path": args.dataset,
             "dataset_sha256": _file_sha256(dataset_path),
-            "preregistration_path": "eval/PREREGISTRATION.md",
+            "preregistration_path": args.preregistration,
             "base_url": llm_settings.llm_base_url,
             "configured_model": llm_settings.llm_model,
             "api_returned_models": models_all,
@@ -225,8 +291,11 @@ def main(argv: list[str] | None = None) -> int:
                 "input_price_per_1m_cny": 2.0,
                 "output_price_per_1m_cny": 8.0,
             },
+            "t1_rule_coverage": t1_coverage,
             "experiments": experiments,
             "preregistration_checks": checks,
+            "e6_vs_e3_comparison": checks_v02["e6_vs_e3"] if checks_v02 is not None else None,
+            "threshold_sweep_e6": threshold_sweep,
         }
         summary_out.write_text(
             json.dumps(summary, ensure_ascii=False, indent=2),
@@ -250,6 +319,19 @@ def main(argv: list[str] | None = None) -> int:
                 f"{'PASS' if checks['high_severity_recall']['passed'] else 'FAIL'}"
             )
             print(f"  - 综合结论: {'ALL PASSED' if checks['all_passed'] else 'NOT ALL PASSED'}")
+        if checks_v02 is not None:
+            c3 = checks_v02["e6_vs_e3"]
+            print("\n正面对照（E6 vs E3，纯 LLM+BM25+白名单+豁免）:")
+            print(
+                f"  - HSR: E6={c3['hsr_e6']:.4f} vs E3={c3['hsr_e3']:.4f} (diff={c3['hsr_diff']:+.4f})"
+            )
+            print(
+                f"  - Cost: E6={c3['cost_e6']} vs E3={c3['cost_e3']} (diff={c3['cost_diff']:+d})"
+            )
+            print(
+                f"  - FPR(all): E6={c3['fpr_all_e6']:.4f} vs E3={c3['fpr_all_e3']:.4f} "
+                f"(diff={c3['fpr_diff_pp']:+.2f} pp)"
+            )
         print(f"\n汇总已写出: {summary_out}")
     return 0
 

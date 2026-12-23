@@ -1,8 +1,9 @@
-"""明镜 / Mingjing 评测指标计算（严格对齐 eval/PREREGISTRATION.md v0.1）。"""
+"""明镜 / Mingjing 评测指标计算（支持 v0.1 / v0.2 双口径、Bootstrap CI 与阈值扫描）。"""
 
 from __future__ import annotations
 
 import math
+import random
 from collections import Counter
 from typing import Any, Callable
 
@@ -77,6 +78,7 @@ def _compute_granularity_metrics(
     iou_threshold: float,
     category_matcher: Callable[[str, str], bool],
     valid_clause_ids: set[str] | None = None,
+    exclude_gt_categories: set[str] | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     tp = 0
     fp = 0
@@ -92,6 +94,8 @@ def _compute_granularity_metrics(
 
     for rec in records:
         gt_spans = rec["ground_truth"]["spans"]
+        if exclude_gt_categories:
+            gt_spans = [s for s in gt_spans if s["category"] not in exclude_gt_categories]
         pred_findings = rec["prediction"]["findings"]
         matched, unmatched_gt, unmatched_pred = match_spans_greedy(
             gt_spans,
@@ -177,10 +181,102 @@ def _compute_granularity_metrics(
     return summary, per_sample_matches
 
 
+def compute_bootstrap_ci_95(
+    records: list[dict[str, Any]],
+    iou_threshold: float = 0.5,
+    n_bootstrap: int = 2000,
+    seed: int = 42,
+) -> dict[str, list[float]]:
+    """按样本有放回重采样计算核心指标的 95% Bootstrap 置信区间。"""
+    n = len(records)
+    if n == 0 or n_bootstrap <= 0:
+        return {}
+
+    per_sample: list[dict[str, int]] = []
+    for rec in records:
+        gt_spans = rec["ground_truth"]["spans"]
+        pred_findings = rec["prediction"]["findings"]
+        matched, unmatched_gt, unmatched_pred = match_spans_greedy(
+            gt_spans,
+            pred_findings,
+            iou_threshold=iou_threshold,
+            category_matcher=lambda g, p: major_class(g) == major_class(p),
+        )
+        gt_high = sum(1 for s in gt_spans if s["severity"] == "high")
+        tp_high = sum(1 for g_idx, _, _ in matched if gt_spans[g_idx]["severity"] == "high")
+        fn_high = sum(1 for g_idx in unmatched_gt if gt_spans[g_idx]["severity"] == "high")
+        fn_med = sum(1 for g_idx in unmatched_gt if gt_spans[g_idx]["severity"] == "medium")
+        fn_low = sum(1 for g_idx in unmatched_gt if gt_spans[g_idx]["severity"] == "low")
+        gt_is_viol = rec["ground_truth"]["doc_label"] == "violation"
+        pred_is_viol = rec["prediction"]["doc_verdict"] != "green"
+        per_sample.append(
+            {
+                "tp": len(matched),
+                "fp": len(unmatched_pred),
+                "fn": len(unmatched_gt),
+                "gt_high": gt_high,
+                "tp_high": tp_high,
+                "fn_high": fn_high,
+                "fn_med": fn_med,
+                "fn_low": fn_low,
+                "doc_ok": int(pred_is_viol == gt_is_viol),
+                "is_comp": int(not gt_is_viol),
+                "comp_fp": int((not gt_is_viol) and pred_is_viol),
+            }
+        )
+
+    rng = random.Random(seed)
+    hsr_vals: list[float] = []
+    cost_vals: list[float] = []
+    f1_vals: list[float] = []
+    doc_acc_vals: list[float] = []
+    fpr_vals: list[float] = []
+
+    for _ in range(n_bootstrap):
+        tp = fp = fn = gt_high = tp_high = fn_high = fn_med = fn_low = 0
+        doc_ok = is_comp = comp_fp = 0
+        for _ in range(n):
+            item = per_sample[rng.randrange(n)]
+            tp += item["tp"]
+            fp += item["fp"]
+            fn += item["fn"]
+            gt_high += item["gt_high"]
+            tp_high += item["tp_high"]
+            fn_high += item["fn_high"]
+            fn_med += item["fn_med"]
+            fn_low += item["fn_low"]
+            doc_ok += item["doc_ok"]
+            is_comp += item["is_comp"]
+            comp_fp += item["comp_fp"]
+        hsr_vals.append(tp_high / gt_high if gt_high > 0 else 0.0)
+        cost_vals.append(float(10 * fn_high + 3 * fn_med + 1 * fn_low + 1 * fp))
+        prec = tp / (tp + fp) if (tp + fp) > 0 else 0.0
+        rec_v = tp / (tp + fn) if (tp + fn) > 0 else 0.0
+        f1_vals.append((2 * prec * rec_v / (prec + rec_v)) if (prec + rec_v) > 0 else 0.0)
+        doc_acc_vals.append(doc_ok / n)
+        fpr_vals.append(comp_fp / is_comp if is_comp > 0 else 0.0)
+
+    def _ci(vals: list[float], ndigits: int = 4) -> list[float]:
+        s = sorted(vals)
+        lo_idx = max(0, min(len(s) - 1, int(0.025 * len(s))))
+        hi_idx = max(0, min(len(s) - 1, int(0.975 * len(s))))
+        return [round(s[lo_idx], ndigits), round(s[hi_idx], ndigits)]
+
+    return {
+        "high_severity_recall": _ci(hsr_vals, 4),
+        "cost": _ci(cost_vals, 1),
+        "f1": _ci(f1_vals, 4),
+        "doc_accuracy": _ci(doc_acc_vals, 4),
+        "doc_fpr_all_compliant": _ci(fpr_vals, 4),
+    }
+
+
 def compute_experiment_metrics(
     records: list[dict[str, Any]],
     valid_clause_ids: set[str] | None = None,
     iou_threshold: float = 0.5,
+    n_bootstrap: int = 2000,
+    bootstrap_seed: int = 42,
 ) -> dict[str, Any]:
     """计算单个实验组的完整评测指标字典。"""
     primary, _ = _compute_granularity_metrics(
@@ -188,6 +284,13 @@ def compute_experiment_metrics(
         iou_threshold=iou_threshold,
         category_matcher=lambda g, p: major_class(g) == major_class(p),
         valid_clause_ids=valid_clause_ids,
+    )
+    text_only_no_c1, _ = _compute_granularity_metrics(
+        records,
+        iou_threshold=iou_threshold,
+        category_matcher=lambda g, p: major_class(g) == major_class(p),
+        valid_clause_ids=valid_clause_ids,
+        exclude_gt_categories={"C1"},
     )
     position_only, _ = _compute_granularity_metrics(
         records,
@@ -202,7 +305,6 @@ def compute_experiment_metrics(
         valid_clause_ids=valid_clause_ids,
     )
 
-    # 文档级指标
     doc_correct = 0
     comp_total = 0
     comp_fp = 0
@@ -216,12 +318,18 @@ def compute_experiment_metrics(
     agreement_counts = Counter()
     detected_by_counts = Counter()
     all_citations_total = 0
-    hallucinated_citations = 0
+    out_of_kb_citations = 0
     degraded_count = 0
     exempted_candidates_total = 0
     verdict_counts = Counter()
+    viol_verdict_counts = Counter()
+    comp_verdict_counts = Counter()
+    llm_raw_comp_fp = 0
+    conflict_only_comp_fp = 0
+    rule_hit_samples = 0
 
     latencies: list[float] = []
+    api_latencies: list[float] = []
     rule_latencies: list[float] = []
     llm_called_n = 0
     llm_cache_hits = 0
@@ -248,8 +356,10 @@ def compute_experiment_metrics(
         if is_correct:
             t_bucket["correct"] += 1
 
+        findings = pred.get("findings", [])
         if gt_is_viol:
             viol_total += 1
+            viol_verdict_counts[verdict] += 1
             if not pred_is_viol:
                 viol_fn += 1
             if gt.get("is_adversarial"):
@@ -258,8 +368,13 @@ def compute_experiment_metrics(
                     adv_viol_fn += 1
         else:
             comp_total += 1
+            comp_verdict_counts[verdict] += 1
             if pred_is_viol:
                 comp_fp += 1
+                if findings and all(f.get("agreement") == "conflict" for f in findings):
+                    conflict_only_comp_fp += 1
+                elif any("llm" in f.get("detected_by", []) for f in findings):
+                    llm_raw_comp_fp += 1
             if gt.get("is_adversarial"):
                 adv_comp_total += 1
                 if pred_is_viol:
@@ -269,19 +384,22 @@ def compute_experiment_metrics(
             degraded_count += 1
         exempted_candidates_total += len(pred.get("exempted_candidates", []))
 
-        for f in pred.get("findings", []):
+        for f in findings:
             agreement_counts[f["agreement"]] += 1
             detected_by_counts["+".join(f["detected_by"])] += 1
             for cit in f.get("violated_clauses", []):
                 all_citations_total += 1
                 if valid_clause_ids is not None and cit["clause_id"] not in valid_clause_ids:
-                    hallucinated_citations += 1
+                    out_of_kb_citations += 1
 
         m = pred.get("metrics", {})
+        if int(m.get("rule_hits", 0)) > 0:
+            rule_hit_samples += 1
         latencies.append(float(m.get("latency_ms", 0.0)))
         rule_latencies.append(float(m.get("rule_latency_ms", 0.0)))
         if m.get("llm_called"):
             llm_called_n += 1
+            api_latencies.append(float(m.get("llm_latency_ms", 0.0)))
             if m.get("llm_cache_hit"):
                 llm_cache_hits += 1
         total_in_tok += int(m.get("input_tokens", 0))
@@ -293,14 +411,30 @@ def compute_experiment_metrics(
             prompt_hashes.append(m["prompt_version_hash"])
 
     n_samples = len(records)
+    out_of_kb_rate = _safe_div(out_of_kb_citations, all_citations_total)
+    bootstrap_ci = compute_bootstrap_ci_95(
+        records,
+        iou_threshold=iou_threshold,
+        n_bootstrap=n_bootstrap,
+        seed=bootstrap_seed,
+    )
+
     return {
         "n_samples": n_samples,
         "primary_major_class": primary,
+        "text_only_excluding_c1": text_only_no_c1,
         "position_only": position_only,
         "strict_subcategory": strict_sub,
+        "bootstrap_ci_95": {
+            "n_bootstrap": n_bootstrap,
+            "seed": bootstrap_seed,
+            "intervals": bootstrap_ci,
+        },
         "document_level": {
             "doc_accuracy": _safe_div(doc_correct, n_samples),
             "doc_verdict_counts": dict(verdict_counts),
+            "violation_verdict_counts": dict(viol_verdict_counts),
+            "compliant_verdict_counts": dict(comp_verdict_counts),
             "doc_fpr_all_compliant": _safe_div(comp_fp, comp_total),
             "compliant_fp": comp_fp,
             "compliant_total": comp_total,
@@ -325,19 +459,22 @@ def compute_experiment_metrics(
             "detected_by_counts": dict(detected_by_counts),
             "exempted_candidates_total": exempted_candidates_total,
             "all_citations_total": all_citations_total,
-            "hallucinated_citations": hallucinated_citations,
-            "citation_hallucination_rate": _safe_div(
-                hallucinated_citations, all_citations_total
-            ),
+            "out_of_kb_citations": out_of_kb_citations,
+            "out_of_kb_citation_rate": out_of_kb_rate,
+            "hallucinated_citations": out_of_kb_citations,
+            "citation_hallucination_rate": out_of_kb_rate,
+            "llm_raw_compliant_fp": llm_raw_comp_fp,
+            "conflict_only_compliant_fp": conflict_only_comp_fp,
         },
         "performance": {
             "latency_p50_ms": _percentile(latencies, 50),
             "latency_p95_ms": _percentile(latencies, 95),
-            "rule_latency_avg_ms": round(
-                sum(rule_latencies) / n_samples, 3
-            )
+            "api_latency_p50_ms": _percentile(api_latencies, 50),
+            "api_latency_p95_ms": _percentile(api_latencies, 95),
+            "rule_latency_avg_ms": round(sum(rule_latencies) / n_samples, 3)
             if n_samples
             else 0.0,
+            "rule_hit_sample_rate": _safe_div(rule_hit_samples, n_samples),
             "llm_called_count": llm_called_n,
             "llm_skip_rate": _safe_div(n_samples - llm_called_n, n_samples),
             "llm_cache_hit_count": llm_cache_hits,
@@ -359,7 +496,7 @@ def compute_preregistration_checks(
     e0_metrics: dict[str, Any],
     e6_metrics: dict[str, Any],
 ) -> dict[str, Any]:
-    """核验 eval/PREREGISTRATION.md 第 6 节三项预设通过阈值。"""
+    """核验相对基线 E0 的三项预设通过阈值。"""
     e0_cost = e0_metrics["primary_major_class"]["cost"]
     e6_cost = e6_metrics["primary_major_class"]["cost"]
     cost_reduction_pct = (
@@ -400,4 +537,125 @@ def compute_preregistration_checks(
             "passed": hsr_pass,
         },
         "all_passed": bool(cost_pass and fpr_pass and hsr_pass),
+    }
+
+
+def compute_preregistration_checks_v02(
+    e0_metrics: dict[str, Any],
+    e3_metrics: dict[str, Any],
+    e6_metrics: dict[str, Any],
+) -> dict[str, Any]:
+    """核验 PREREGISTRATION_v0.2：E6 vs E0 门槛 + E6 vs E3 正面净增益对照。"""
+    vs_e0 = compute_preregistration_checks(e0_metrics, e6_metrics)
+    e3_p = e3_metrics["primary_major_class"]
+    e6_p = e6_metrics["primary_major_class"]
+    e3_d = e3_metrics["document_level"]
+    e6_d = e6_metrics["document_level"]
+    e3_perf = e3_metrics["performance"]
+    e6_perf = e6_metrics["performance"]
+
+    cost_diff = e6_p["cost"] - e3_p["cost"]
+    hsr_diff = round(e6_p["high_severity_recall"] - e3_p["high_severity_recall"], 4)
+    fpr_diff_pp = round(
+        (e6_d["doc_fpr_all_compliant"] - e3_d["doc_fpr_all_compliant"]) * 100.0, 2
+    )
+    e6_beats_e3_cost = e6_p["cost"] < e3_p["cost"]
+    e6_beats_or_ties_e3_hsr = e6_p["high_severity_recall"] >= e3_p["high_severity_recall"]
+
+    return {
+        "e6_vs_e0": vs_e0,
+        "e6_vs_e3": {
+            "hsr_e3": e3_p["high_severity_recall"],
+            "hsr_e6": e6_p["high_severity_recall"],
+            "hsr_diff": hsr_diff,
+            "cost_e3": e3_p["cost"],
+            "cost_e6": e6_p["cost"],
+            "cost_diff": cost_diff,
+            "fpr_all_e3": e3_d["doc_fpr_all_compliant"],
+            "fpr_all_e6": e6_d["doc_fpr_all_compliant"],
+            "fpr_diff_pp": fpr_diff_pp,
+            "cite_acc_e3": e3_p["evidence_citation_accuracy"],
+            "cite_acc_e6": e6_p["evidence_citation_accuracy"],
+            "cost_cny_avg_e3": e3_perf["cost_cny_avg"],
+            "cost_cny_avg_e6": e6_perf["cost_cny_avg"],
+            "e6_strictly_better_cost": e6_beats_e3_cost,
+            "e6_better_or_equal_hsr": e6_beats_or_ties_e3_hsr,
+        },
+        "all_passed": vs_e0["all_passed"],
+    }
+
+
+def run_confidence_threshold_sweep(
+    records: list[dict[str, Any]],
+    valid_clause_ids: set[str] | None = None,
+) -> dict[str, Any]:
+    """基于已保存预测结果离线扫描置信度阈值（零额外 API 费用）。"""
+    llm_thresholds = (0.50, 0.60, 0.70, 0.80)
+    ex_thresholds = (0.60, 0.70, 0.75, 0.85, 0.90)
+
+    llm_sweep: list[dict[str, Any]] = []
+    for thr in llm_thresholds:
+        yellow_count = 0
+        flagged_comp = 0
+        total_comp = 0
+        for rec in records:
+            gt_is_viol = rec["ground_truth"]["doc_label"] == "violation"
+            pred = rec["prediction"]
+            findings = pred.get("findings", [])
+            has_high = any(
+                f["severity"] == "high" and f.get("agreement") != "conflict"
+                for f in findings
+            )
+            needs_review = any(
+                f["severity"] == "medium"
+                or f.get("agreement") == "conflict"
+                or f.get("confidence", 1.0) < thr
+                for f in findings
+            )
+            verdict = "red" if has_high else ("yellow" if needs_review else "green")
+            if verdict == "yellow":
+                yellow_count += 1
+            if not gt_is_viol:
+                total_comp += 1
+                if verdict != "green":
+                    flagged_comp += 1
+        llm_sweep.append(
+            {
+                "llm_confidence_threshold": thr,
+                "yellow_count": yellow_count,
+                "doc_fpr_all_compliant": _safe_div(flagged_comp, total_comp),
+            }
+        )
+
+    ex_sweep: list[dict[str, Any]] = []
+    for thr in ex_thresholds:
+        recalled_conflicts = 0
+        extra_comp_fp = 0
+        total_comp = 0
+        for rec in records:
+            gt_is_viol = rec["ground_truth"]["doc_label"] == "violation"
+            pred = rec["prediction"]
+            base_findings = pred.get("findings", [])
+            low_ex = [
+                e
+                for e in pred.get("exempted_candidates", [])
+                if float(e.get("confidence", 0.0)) < thr
+            ]
+            recalled_conflicts += len(low_ex)
+            if not gt_is_viol:
+                total_comp += 1
+                if base_findings or low_ex:
+                    extra_comp_fp += 1
+        ex_sweep.append(
+            {
+                "exemption_confidence_threshold": thr,
+                "exemptions_downgraded_to_conflict": recalled_conflicts,
+                "doc_fpr_all_compliant": _safe_div(extra_comp_fp, total_comp),
+            }
+        )
+
+    return {
+        "llm_confidence_sweep": llm_sweep,
+        "exemption_confidence_sweep": ex_sweep,
+        "note": "基于 E6 冻结预测结果离线模拟阈值变动（零 API 成本）",
     }

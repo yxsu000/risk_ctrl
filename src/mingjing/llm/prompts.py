@@ -40,15 +40,15 @@ _REVIEW_USER_TEMPLATE_SRC = """{% if clauses %}
 {% endif %}{% if enable_exemptions and exemptions %}
 [豁免规则]
 判定违规前必须核查是否满足以下法定豁免或否定极性规则。若某条词库线索或潜在敏感表达满足豁免条件，请不要放入 findings，而应在 exemptions 列表中输出对应的 exemption_id、confidence（0~1）与理由：
-{% for ex in exemptions %}- {{ ex.exemption_id }}（适用类别 {{ ex.applies_to_category }}）：{{ ex.condition }}
+{% for ex in exemptions %}- {{ ex.exemption_id }}（适用类别 {{ ex.applicable_categories() | sort | join(' / ') }}）：{{ ex.condition }}
   判定提示：{{ ex.decision_hint }}
   正例（应放行）：{{ ex.pass_example }}
   反例（应拦截）：{{ ex.block_example }}
 {% endfor %}
 {% endif %}{% if rule_hits %}
 [规则轨线索]
-以下为确定性词库初筛命中，仅作为关注线索而非最终结论；你可以确认违规，也可以结合上下文与豁免规则推翻（若启用豁免规则，请对每条应放行的规则线索在 exemptions 中显式说明依据）：
-{% for h in rule_hits %}- 命中词「{{ h.term }}」 | 层级 {{ h.tier }} | 区间 [{{ h.span.start }}, {{ h.span.end }}] | 对应条款 {{ h.source_clause_id }} | 处于否定窗口={{ h.in_negation_window }}{% if h.negation_cue %}（线索：{{ h.negation_cue }}）{% endif %}
+以下为确定性词库初筛命中的线索词（仅作语义关注提醒，不包含位置约束）；你可以确认违规并标注包含线索词在内的完整违规语义短语，也可以结合上下文与豁免规则推翻（若启用豁免规则，请对每条应放行的规则线索在 exemptions 中显式说明依据与适用类别）：
+{% for h in rule_hits %}- 线索词「{{ h.term }}」 | 层级 {{ h.tier }} | 参考条款 {{ h.source_clause_id }} | 处于否定窗口={{ h.in_negation_window }}{% if h.negation_cue %}（线索：{{ h.negation_cue }}）{% endif %}
 {% endfor %}
 {% endif %}
 [输出契约]
@@ -83,11 +83,11 @@ _REVIEW_USER_TEMPLATE_SRC = """{% if clauses %}
 }
 
 硬性要求：
-1. surface 必须是[待审文案]中连续逐字出现的原文片段，不得改写或拼接；start 与 end 为 0-based Python 字符串切片下标。以完整的违规短语或独立分句为单位标注 surface（包含关键修饰语、数值与主宾语边界），不要将同一条连续违规表述拆分成多个零散词语，也不要仅回显[规则轨线索]中的单个触发词。
+1. surface 必须是[待审文案]中连续逐字出现的原文片段，不得改写或拼接；start 与 end 为 0-based Python 字符串切片下标。必须以完整的违规语义短语或独立分句为单位标注 surface（包含关键修饰语、数值与主宾语边界），严禁围绕单个[规则轨线索]触发词截断或劈开复合违规短语（如含收益率区间的完整产品描述、主谓宾完整的承诺句必须作为单一连续 span 输出）；同一违规片段只输出最核心的 1 个主类别，不要对完全相同的原文区间重复输出多条 finding。
 2. 不得漏报无敏感关键词的隐性收益承诺、价格/涨幅预测、虚假贷款/资质条件或变相刚性兑付表达。
 3. 不要对正常公司介绍、客观历史事实陈述、规范投顾/基金风险揭示声明过度误报。
 4. {% if clauses %}violated_clauses 只能填写[法规上下文]中出现的 clause_id；若确实没有合适条款，设 needs_human=true。{% else %}若你认为违规，可在 violated_clauses 中填写你知晓的法规条款标识或留空；不得捏造文案中不存在的违规片段。{% endif %}
-5. {% if enable_exemptions %}对于[规则轨线索]中每条命中，要么在 findings 中确认违规，要么在 exemptions 中给出[豁免规则]里匹配的 exemption_id、confidence 与简洁理由，不得遗漏处置。{% else %}本次未开启豁免规则放行，请仅依据是否构成违规输出 findings，exemptions 留空 []。{% endif %}
+5. {% if enable_exemptions %}对于[规则轨线索]中每条命中，要么在 findings 中确认违规，要么在 exemptions 中给出[豁免规则]里适用类别匹配且符合条件的 exemption_id、confidence 与简洁理由，禁止跨类别套用豁免规则，不得遗漏处置。{% else %}本次未开启豁免规则放行，请仅依据是否构成违规输出 findings，exemptions 留空 []。{% endif %}
 6. 若文本完全合规且无违规片段，findings 返回 []。
 
 [待审文案]

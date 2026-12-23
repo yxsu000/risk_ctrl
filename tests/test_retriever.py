@@ -9,9 +9,10 @@ def test_kb_loads_frozen_p1_assets_and_reloads() -> None:
     kb = RegulationKB("data/regulations")
     assert len(kb.all_clauses()) == 19
     assert len(kb.all_lexicon()) == 38
-    assert len(kb.all_exemptions()) == 6
+    assert len(kb.all_exemptions()) == 7
     assert kb.get_clause("ADLAW-9-3") is not None
     assert kb.get_exemption("EX-FIN-COND-1") is not None
+    assert kb.get_exemption("EX-FIN-TERM-1") is not None
     kb.reload()
     assert len(kb.all_clauses()) == 19
 

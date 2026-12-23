@@ -98,7 +98,10 @@ class RiskAggregator:
     ) -> LLMExemptionDecision | None:
         best: LLMExemptionDecision | None = None
         for ex in exemptions:
-            if self.kb.get_exemption(ex.exemption_id) is None:
+            ex_rule = self.kb.get_exemption(ex.exemption_id)
+            if ex_rule is None:
+                continue
+            if hit.category not in ex_rule.applicable_categories():
                 continue
             if require_threshold and ex.confidence < self.config.exemption_confidence_threshold:
                 continue
@@ -116,6 +119,66 @@ class RiskAggregator:
                 if best is None or ex.confidence > best.confidence:
                     best = ex
         return best
+
+    def _merge_two_findings(self, a: Finding, b: Finding, text: str) -> Finding:
+        def _priority_key(f: Finding) -> tuple[int, bool, float]:
+            return (_SEVERITY_RANK[f.severity], f.agreement != "conflict", f.confidence)
+
+        primary, secondary = (a, b) if _priority_key(a) >= _priority_key(b) else (b, a)
+        m_start = min(a.span.start, b.span.start)
+        m_end = max(a.span.end, b.span.end)
+        m_surface = (
+            text[m_start:m_end]
+            if 0 <= m_start <= m_end <= len(text)
+            else primary.span.surface
+        )
+        detected_by = []
+        for src in ("rule", "llm"):
+            if src in a.detected_by or src in b.detected_by:
+                detected_by.append(src)
+        agreement = "both" if ("rule" in detected_by and "llm" in detected_by) else primary.agreement
+        merged_clauses: list[ClauseCitation] = []
+        seen_cids: set[str] = set()
+        for cit in [*primary.violated_clauses, *secondary.violated_clauses]:
+            if cit.clause_id and cit.clause_id not in seen_cids:
+                seen_cids.add(cit.clause_id)
+                merged_clauses.append(cit)
+        return primary.model_copy(
+            update={
+                "span": Span(start=m_start, end=m_end, surface=m_surface),
+                "severity": _stricter_severity(a.severity, b.severity),
+                "detected_by": detected_by,
+                "agreement": agreement,
+                "violated_clauses": merged_clauses,
+                "confidence": max(a.confidence, b.confidence),
+            }
+        )
+
+    def _deduplicate_findings(
+        self, findings: list[Finding], text: str, iou_threshold: float = 0.85
+    ) -> list[Finding]:
+        if len(findings) <= 1:
+            return list(findings)
+        merged: list[Finding] = []
+        for item in findings:
+            matched_idx: int | None = None
+            for idx, existing in enumerate(merged):
+                iou, _ = _span_overlap(
+                    existing.span.start,
+                    existing.span.end,
+                    item.span.start,
+                    item.span.end,
+                )
+                if iou >= iou_threshold:
+                    matched_idx = idx
+                    break
+            if matched_idx is not None:
+                merged[matched_idx] = self._merge_two_findings(
+                    merged[matched_idx], item, text
+                )
+            else:
+                merged.append(item)
+        return merged
 
     def aggregate(
         self,
@@ -328,11 +391,14 @@ class RiskAggregator:
                     )
                 )
 
-        # 3. 排序并分配 finding_id
-        raw_findings.sort(key=lambda f: (f.span.start, f.span.end, -_SEVERITY_RANK[f.severity]))
+        # 3. 合并高度重叠（IoU >= 0.85）的同区间重复 finding，排序并分配 finding_id
+        deduped_findings = self._deduplicate_findings(raw_findings, text, iou_threshold=0.85)
+        deduped_findings.sort(
+            key=lambda f: (f.span.start, f.span.end, -_SEVERITY_RANK[f.severity])
+        )
         final_findings: list[Finding] = [
             f.model_copy(update={"finding_id": f"F{idx}"})
-            for idx, f in enumerate(raw_findings, start=1)
+            for idx, f in enumerate(deduped_findings, start=1)
         ]
 
         # 4. 计算文档级三级分档（降级状态绝不输出 green）
@@ -397,7 +463,8 @@ class RiskAggregator:
         review_n = sum(
             1
             for f in findings
-            if f.severity == "medium" or f.agreement == "conflict" or f.needs_human
+            if not (f.severity == "high" and f.agreement != "conflict")
+            and (f.severity == "medium" or f.agreement == "conflict" or f.needs_human)
         )
         low_n = len(findings) - high_n - review_n
         parts: list[str] = []

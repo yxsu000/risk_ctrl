@@ -13,7 +13,14 @@ from mingjing.llm.client import LLMClient
 from mingjing.llm.reviewer import LLMReviewer
 from mingjing.llm.rewriter import Rewriter
 from mingjing.rules.engine import RuleEngine
-from mingjing.schemas import AuditMetrics, AuditRequest, AuditResult, RuleHit
+from mingjing.schemas import (
+    AuditMetrics,
+    AuditRequest,
+    AuditResult,
+    Finding,
+    RewriteSuggestion,
+    RuleHit,
+)
 
 
 class AuditOrchestrator:
@@ -54,6 +61,10 @@ class AuditOrchestrator:
     def audit_text(self, text: str, request_id: str | None = None) -> AuditResult:
         return self.audit(self.adapter.load_text(text, request_id=request_id))
 
+    def rewrite_finding(self, text: str, finding: Finding) -> RewriteSuggestion:
+        """按需为单条 finding 生成合规改写建议（含二次 RuleEngine 复检）。"""
+        return self.rewriter.rewrite(text, finding).suggestion
+
     def audit(self, request: AuditRequest) -> AuditResult:
         t_start = time.monotonic()
         text = request.text
@@ -75,6 +86,7 @@ class AuditOrchestrator:
         prompt_hash: str | None = None
         input_tokens = 0
         output_tokens = 0
+        llm_latency_ms = 0.0
         degraded = False
         degraded_reason: str | None = None
         llm_response = None
@@ -83,11 +95,12 @@ class AuditOrchestrator:
             llm_skipped_reason = "llm_disabled"
         elif (
             self.config.enable_rules
-            and not any(h.needs_llm for h in rule_hits)
             and self.config.short_text_limit > 0
             and len(text) < self.config.short_text_limit
+            and bool(rule_hits)
+            and all(h.tier == "T1" and not h.needs_llm for h in rule_hits)
         ):
-            llm_skipped_reason = "short_text_no_needs_llm"
+            llm_skipped_reason = "t1_hard_redline_fast_path"
         else:
             clauses = (
                 self.retriever.retrieve(
@@ -115,6 +128,7 @@ class AuditOrchestrator:
                 prompt_hash = outcome.prompt_version_hash
                 input_tokens = outcome.input_tokens
                 output_tokens = outcome.output_tokens
+                llm_latency_ms = float(outcome.latency_ms)
                 warnings.extend(outcome.warnings)
             except RuntimeError as exc:
                 # 缺少 API Key 属启动配置错误，按 §6.6 必须显式抛出，不得静默降级
@@ -139,6 +153,7 @@ class AuditOrchestrator:
             input_tokens=input_tokens,
             output_tokens=output_tokens,
             cost_cny=self._estimate_cost_cny(input_tokens, output_tokens),
+            llm_latency_ms=round(llm_latency_ms, 2),
             latency_ms=0.0,
             warnings=warnings,
         )
@@ -160,12 +175,14 @@ class AuditOrchestrator:
             updated_findings = []
             rw_in = 0
             rw_out = 0
+            rw_latency = 0.0
             for f in result.findings:
                 if f.severity in ("high", "medium"):
                     try:
                         rw_out_obj = self.rewriter.rewrite(text, f)
                         rw_in += rw_out_obj.input_tokens
                         rw_out += rw_out_obj.output_tokens
+                        rw_latency += float(rw_out_obj.latency_ms)
                         updated_findings.append(
                             f.model_copy(update={"suggestion": rw_out_obj.suggestion})
                         )
@@ -176,6 +193,7 @@ class AuditOrchestrator:
                     updated_findings.append(f)
             input_tokens += rw_in
             output_tokens += rw_out
+            llm_latency_ms += rw_latency
             result = result.model_copy(update={"findings": updated_findings})
 
         total_latency_ms = round((time.monotonic() - t_start) * 1000.0, 2)
@@ -184,6 +202,7 @@ class AuditOrchestrator:
                 "input_tokens": input_tokens,
                 "output_tokens": output_tokens,
                 "cost_cny": self._estimate_cost_cny(input_tokens, output_tokens),
+                "llm_latency_ms": round(llm_latency_ms, 2),
                 "latency_ms": total_latency_ms,
                 "warnings": warnings,
             }

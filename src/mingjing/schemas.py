@@ -73,12 +73,20 @@ class LexiconEntry(BaseModel):
 class ExemptionRule(BaseModel):
     exemption_id: str
     applies_to_category: str
+    applies_to_categories: list[str] = Field(default_factory=list)
     basis: str
     source_clause_id: str
     condition: str
     pass_example: str
     block_example: str
     decision_hint: str
+
+    def applicable_categories(self) -> set[str]:
+        return (
+            set(self.applies_to_categories)
+            if self.applies_to_categories
+            else {self.applies_to_category}
+        )
 
 
 class AuditRequest(BaseModel):
@@ -180,6 +188,7 @@ class AuditMetrics(BaseModel):
     input_tokens: int = 0
     output_tokens: int = 0
     cost_cny: float = 0.0
+    llm_latency_ms: float = 0.0
     latency_ms: float = 0.0
     warnings: list[str] = Field(default_factory=list)
 
@@ -194,3 +203,18 @@ class AuditResult(BaseModel):
     degraded_reason: str | None = None
     metrics: AuditMetrics = Field(default_factory=AuditMetrics)
     disclaimer: str = DEFAULT_DISCLAIMER
+
+
+class FeedbackRecord(BaseModel):
+    feedback_id: str = ""
+    request_id: str
+    finding_id: str
+    surface: str = ""
+    system_verdict: str
+    system_category: str
+    detected_by: list[str] = Field(default_factory=list)
+    human_action: Literal["confirm_violation", "false_positive", "false_negative"]
+    human_category: str | None = None
+    human_note: str = ""
+    reviewer: str = "demo"
+    ts: str

@@ -259,8 +259,9 @@ def select_exemptions(
             clause_majors.add(cat.split(".")[0])
 
     for ex in all_exemptions:
-        ex_major = ex.applies_to_category.split(".")[0]
-        if ex.applies_to_category in clause_cats or ex_major in clause_majors:
+        ex_cats = ex.applicable_categories()
+        ex_majors = {c.split(".")[0] for c in ex_cats}
+        if (ex_cats & clause_cats) or (ex_majors & clause_majors):
             _add(ex.exemption_id)
 
     # 3. 当豁免规则总数 <= 12（MVP 阶段仅 6 条）时，按优先级保留全部以覆盖无规则命中边界样本

@@ -228,6 +228,8 @@ def test_rewriter_rule_recheck_loop() -> None:
 
 
 def test_summary_consistent_when_yellow_without_findings_and_no_prompt_leakage() -> None:
+    from pathlib import Path
+
     from mingjing.llm.prompts import render_review_prompt
 
     kb = RegulationKB("data/regulations")
@@ -246,10 +248,172 @@ def test_summary_consistent_when_yellow_without_findings_and_no_prompt_leakage()
     messages = render_review_prompt(
         text="示例合规文案",
         clauses=[],
-        exemptions=[],
+        exemptions=kb.all_exemptions(),
         rule_hits=[],
         enable_exemptions=True,
     )
     joined = "\n".join(m["content"] for m in messages)
-    for leaked in ("顾客第一", "舒适、高端、顶级", "致力于……世界级", "适时对冲"):
-        assert leaked not in joined
+    eval_path = Path("data/eval/eval_v0.1.jsonl")
+    for raw_line in eval_path.read_text(encoding="utf-8").splitlines():
+        if not raw_line.strip():
+            continue
+        sample = json.loads(raw_line)
+        sample_text = sample["text"]
+        for i in range(0, max(0, len(sample_text) - 7)):
+            sub = sample_text[i : i + 8]
+            assert sub not in joined, f"Prompt/exemptions leaked {sub!r} from {sample['sample_id']}"
+
+
+def test_summary_never_negative_when_high_finding_needs_human() -> None:
+    kb = RegulationKB("data/regulations")
+    text = "保本保收益产品说明"
+    llm_resp = LLMReviewResponse(
+        findings=[
+            LLMFinding(
+                start=0,
+                end=5,
+                surface="保本保收益",
+                category="C2.1",
+                severity="high",
+                violated_clauses=["PRIV-REG-6-3"],
+                rationale="高危且需要人工复核",
+                confidence=0.45,
+                needs_human=True,
+            )
+        ]
+    )
+    res = RiskAggregator(kb, EngineConfig(enable_exemptions=True)).aggregate(
+        "TNEG", text, [], llm_resp, AuditMetrics(llm_called=True), llm_called=True
+    )
+    assert "-" not in res.summary
+    assert "低危提示" not in res.summary
+    assert "1 处高危违规" in res.summary
+
+
+def test_exemption_rejects_incompatible_category_and_accepts_term_exemption() -> None:
+    kb = RegulationKB("data/regulations")
+    engine = RuleEngine(kb)
+    text = "服务对象包括银行、保险公司等机构投资者。"
+    hits = engine.scan(text)
+    assert any(h.term == "保险" and h.category == "C2.8" for h in hits)
+
+    # C2.7 广告法豁免不得跨类别放行 C2.8 规则命中
+    wrong_resp = LLMReviewResponse(
+        findings=[],
+        exemptions=[
+            LLMExemptionDecision(
+                surface="保险",
+                start=9,
+                end=11,
+                rule_term="保险",
+                exemption_id="EX-ADLAW-9-3-3",
+                confidence=0.95,
+                rationale="试图跨类豁免",
+            )
+        ],
+    )
+    res_wrong = RiskAggregator(kb, EngineConfig(enable_exemptions=True)).aggregate(
+        "TW1", text, hits, wrong_resp, AuditMetrics(llm_called=True), llm_called=True
+    )
+    assert res_wrong.doc_verdict == "yellow"
+    assert res_wrong.exempted_candidates == []
+    assert res_wrong.findings[0].agreement == "conflict"
+
+    # C2.8 行业专有名词豁免应正常放行
+    right_resp = LLMReviewResponse(
+        findings=[],
+        exemptions=[
+            LLMExemptionDecision(
+                surface="保险",
+                start=9,
+                end=11,
+                rule_term="保险",
+                exemption_id="EX-FIN-TERM-1",
+                confidence=0.92,
+                rationale="保险公司为机构类别名称，非担保承诺",
+            )
+        ],
+    )
+    res_right = RiskAggregator(kb, EngineConfig(enable_exemptions=True)).aggregate(
+        "TR1", text, hits, right_resp, AuditMetrics(llm_called=True), llm_called=True
+    )
+    assert res_right.doc_verdict == "green"
+    assert res_right.findings == []
+    assert res_right.exempted_candidates[0].exemption_id == "EX-FIN-TERM-1"
+
+
+def test_aggregator_deduplicates_identical_span_findings() -> None:
+    kb = RegulationKB("data/regulations")
+    text = "今日免费送股，下周即将涨停"
+    llm_resp = LLMReviewResponse(
+        findings=[
+            LLMFinding(
+                start=0,
+                end=len(text),
+                surface=text,
+                category="C2.5",
+                severity="high",
+                violated_clauses=["ADLAW-25-1"],
+                rationale="预测涨停",
+                confidence=0.95,
+            ),
+            LLMFinding(
+                start=0,
+                end=len(text),
+                surface=text,
+                category="C2.1",
+                severity="high",
+                violated_clauses=["YF2019-316-3-5"],
+                rationale="变相保收益",
+                confidence=0.88,
+            ),
+        ]
+    )
+    res = RiskAggregator(kb, EngineConfig(enable_exemptions=True)).aggregate(
+        "TDUP", text, [], llm_resp, AuditMetrics(llm_called=True), llm_called=True
+    )
+    assert len(res.findings) == 1
+    assert res.findings[0].category == "C2.5"
+    cids = {c.clause_id for c in res.findings[0].violated_clauses}
+    assert {"ADLAW-25-1", "YF2019-316-3-5"}.issubset(cids)
+
+
+def test_orchestrator_short_text_zero_hits_still_calls_llm_and_preserves_llm_latency() -> None:
+    kb = RegulationKB("data/regulations")
+    fake_payload = json.dumps(
+        {
+            "findings": [
+                {
+                    "start": 0,
+                    "end": 13,
+                    "surface": "今日免费送股，下周即将涨停",
+                    "category": "C2.5",
+                    "severity": "high",
+                    "violated_clauses": ["ADLAW-25-1"],
+                    "rationale": "预测涨幅",
+                    "confidence": 0.92,
+                }
+            ],
+            "exemptions": [],
+            "needs_human": False,
+            "notes": "",
+        },
+        ensure_ascii=False,
+    )
+    fake_client = FakeLLMClient([fake_payload])
+    orch = AuditOrchestrator(
+        config=EngineConfig(
+            enable_rules=True,
+            enable_llm=True,
+            enable_bm25=True,
+            short_text_limit=50,
+        ),
+        llm_settings=LLMSettings(LLM_API_KEY="dummy"),
+        kb=kb,
+        client=fake_client,  # type: ignore[arg-type]
+    )
+    res = orch.audit_text("今日免费送股，下周即将涨停")
+    assert fake_client.calls == 1
+    assert res.metrics.llm_called is True
+    assert res.metrics.llm_latency_ms == 12.5
+    assert res.doc_verdict == "red"
