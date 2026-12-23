@@ -4,7 +4,7 @@
 |---|---|
 | 文档版本 | v1.0 |
 | 创建日期 | 2026-10-16 |
-| 状态 | **待用户评审**（评审通过后才进入实施计划编写） |
+| 状态 | **MVP v0.2 已落地并完成 5 组消融与工作台原型（2026-12-23）** |
 | 项目工作名 | 明镜 / Mingjing（可改） |
 | 目标岗位 | AI 产品经理 / B 端产品 |
 | 时间预算 | 1–3 个月 |
@@ -936,13 +936,13 @@ risk_ctrl/
 
 | 阶段 | 周 | 交付物 | 完成判据（可验证） |
 |---|---|---|---|
-| **P0 前置** | 第 0 周 | ~~`git init`~~ ✅；~~conda 环境 + 依赖安装~~ ✅；~~`.gitignore` / `requirements.txt`~~ ✅；**待办：`.env` 配置 + smoke test、`.env.example`、目录骨架** | 已完成：环境 `risk_ctrl`(3.12.15)、10 个核心包验收通过、`requirements.lock` 冻结、仓库已推送。**剩余判据：`scripts/smoke_llm.py` 一次最小 LLM 调用成功返回并打印 token 用量** |
-| **P1 数据地基** | 1–2 周 | 法规原文存档；`clauses.jsonl`；`lexicon.yaml`；`exemptions.jsonl`；**§4.6 抓取试探报告**；评测集 v0.1（≥40 条） | 每个词条有 `source_clause_id`；试探报告给出明确的 go/adjust 决策 |
-| **P1.5 数据补全** | 2–3 周 | 评测集 v1.0（≥120 条，含对抗样本）；`label_source` 逐条标注完成 | 数据集打 tag `eval-v1.0`；`regulator` 类占比已统计。**自重标须间隔 ≥7 天，故其一致率数字在 P3 前补齐即可** |
-| **P2 引擎** | 3–4 周 | `RuleEngine`、`Retriever`(②)、`LLMReviewer`、`RiskAggregator`、`AuditOrchestrator`；CLI 可出结构化结果 | CLI 输入一段文案，输出符合 §5.4 Schema 的 JSON；条款引用后置校验生效 |
-| **P3 评测** | 5–6 周 | `PREREGISTRATION.md`（**跑评测前先写**）；E0–E6 全套；`eval/report.md` | 报告含全部指标 + 失败案例分析；数字可由 `run_all.sh` 复现 |
-| **P4 产品化** | 7–9 周 | Streamlit 工作台；高亮溯源；Auto-Fix；HITL 纠偏队列；报告导出；**PRD** | 能用真实文案跑完 30 秒演示；PRD 含明确的非目标章节 |
-| **P5 收尾** | 10–12 周 | README（含复现步骤与实测花费）；demo 录屏 | 陌生人按 README 能复现主表数字 |
+| **P0 前置** | 第 0 周 | conda 环境 + 依赖 + `.env` 冒烟 + 目录骨架 ✅ | 已完成并验收（`risk_ctrl` / Python 3.12.15） |
+| **P1 数据地基** | 1–2 周 | 8 部法规纯 HTML 原文、`clauses.jsonl`(19)、`lexicon.yaml`(38)、`exemptions.jsonl`(7)、40 条 `eval_v0.1.jsonl` ✅ | `validate_p1_assets.py`：`TOTAL ERRORS: 0`；已归档 `cfccf9e` |
+| **P1.5 数据补全** | 投递后 | 评测集扩充至 v1.0（≥120 条，对齐长短分布、补齐缺失子类）⏳ | `data/eval/recheck/` 盲标自重标工具已就位，待 **2026-12-27** 满 7 天窗口完成盲标 |
+| **P2 引擎** | 3–4 周 | `RuleEngine`、`BM25Retriever`、`LLMReviewer`、`RiskAggregator`、`Rewriter`、`AuditOrchestrator`、CLI ✅ | v0.1 留痕标签 `eval-v0.1`；v0.2 修复 3 处缺陷、去泄露并解除坐标锚定 |
+| **P3 评测** | 5–6 周 | `PREREGISTRATION_v0.2.md`、5 组消融（`E0/E2/E3/E4/E6`）、95% CI、`mvp_v0.2_report.md` ✅ | 已打 tag `eval-v0.2`；二次运行 `cache=40/40` 可离线复现 |
+| **P4 产品化** | 7–9 周 | Streamlit 工作台、`FeedbackStore`、`ReportExporter`、精简 PRD (`docs/prd/mingjing-mvp-prd.md`) ✅ | 支持原文高亮、法条溯源、豁免审计栏、按需 Auto-Fix 复检、HITL 落盘与 MD/JSON 导出 |
+| **P5 收尾** | 10–12 周 | `README.md`（含复现步骤、实测花费与免责声明）✅；demo 录屏与 12/27 自重标回填 ⏳ | 陌生人按 README 可复现 v0.2 主表数字 |
 
 **可压缩项**（时间不够时的降级顺序，从先砍到后砍）：
 1. E5 向量检索对比实验（§6.3 结论改为"未实测，仅架构预留"）
